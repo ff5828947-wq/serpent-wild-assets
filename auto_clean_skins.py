@@ -1,8 +1,7 @@
 #!/usr/bin/env python3
 """
-Auto-Cleaner & 4-Block Body Slicer for Serpent Wild: Apex Cloud Skins
-Reads raw images from:  raw_skins/<skin_id>/  (head, tail, body or blk_0..blk_3)
-Writes clean PNGs to:   skins/<skin_id>/      (head.png 512x512, tail.png & blk_0..3.png 256x256, preview_check.png)
+Dark-Skin Safe Auto-Cleaner & 4-Block Body Slicer for Serpent Wild: Apex
+Protects black/charcoal snake bodies (like Mafia Don) while cleanly stripping pure black BG & star watermarks.
 """
 
 import math
@@ -63,12 +62,12 @@ def strip_background_and_watermark(src_path):
         for x in range(0, w, max(1, w // 96)):
             for y in (1, h - 2):
                 r, g, b, _ = px[x, y]
-                if max(r, g, b) - min(r, g, b) <= 22:
+                if max(r, g, b) - min(r, g, b) <= 18:
                     border_lums.append((r + g + b) // 3)
         for y in range(0, h, max(1, h // 96)):
             for x in (1, w - 2):
                 r, g, b, _ = px[x, y]
-                if max(r, g, b) - min(r, g, b) <= 22:
+                if max(r, g, b) - min(r, g, b) <= 18:
                     border_lums.append((r + g + b) // 3)
 
         if border_lums:
@@ -76,22 +75,25 @@ def strip_background_and_watermark(src_path):
             lo_l = border_lums[int(len(border_lums) * 0.06)]
             hi_l = border_lums[int(len(border_lums) * 0.94)]
         else:
-            lo_l, hi_l = 0, 12
+            lo_l, hi_l = 0, 4
 
         is_checker = (hi_l - lo_l) >= 14
         is_white = (not is_checker) and lo_l >= 220
+        is_pure_black = (not is_checker) and (not is_white) and hi_l <= 8
 
-        # Tight threshold protects dark charcoal/black snake art (like Mafia Don)
+        # Ultra-strict pure-black BG test: removes #000000 BG ONLY, NEVER eats dark black/charcoal suits!
         def is_bg(r, g, b):
             mx = max(r, g, b)
             mn = min(r, g, b)
             sat = mx - mn
             lum = (r + g + b) // 3
             if is_white:
-                return sat <= 24 and lum >= 224
+                return sat <= 22 and lum >= 226
             if is_checker:
-                return sat <= 20 and (lo_l - 20) <= lum <= (hi_l + 20)
-            return sat <= 18 and lum <= max(18, hi_l + 12) and mx <= max(24, hi_l + 16)
+                return sat <= 18 and (lo_l - 18) <= lum <= (hi_l + 18)
+            if is_pure_black:
+                return mx <= 8 and sat <= 7
+            return sat <= 14 and lum <= hi_l + 6 and mx <= hi_l + 10
 
         vis = bytearray(w * h)
         q = deque()
@@ -125,33 +127,31 @@ def strip_background_and_watermark(src_path):
                         else:
                             edge_ring.append((nx, ny))
 
-        # Soft 1px anti-alias fringe cleanup
+        # Gentle 1px fringe soften ONLY for near-black pixels (RGB <= 12) so dark suit stays 100% solid
         for ex, ey in edge_ring:
             r, g, b, a = px[ex, ey]
             if a <= 0:
                 continue
-            sat = max(r, g, b) - min(r, g, b)
+            mx = max(r, g, b)
+            sat = mx - min(r, g, b)
             lum = (r + g + b) // 3
-            if not is_white and sat <= 20:
-                if lum <= 18:
-                    px[ex, ey] = (0, 0, 0, 0)
-                elif lum <= 30:
-                    px[ex, ey] = (r, g, b, int(a * 0.40))
-            elif is_white and sat <= 24 and lum >= 208:
+            if is_pure_black and sat <= 10 and mx <= 12:
+                px[ex, ey] = (r, g, b, int(a * 0.45))
+            elif is_white and sat <= 22 and lum >= 212:
                 px[ex, ey] = (r, g, b, int(a * 0.35))
 
-        # Clear grey Gemini star watermark in both bottom-right AND top-left (for 180-deg rotated tails)
-        cx_cut = int(w * 0.17)
-        cy_cut = int(h * 0.17)
+        # Clear grey Gemini star watermark strictly in outer 16% corners (bottom-right & top-left)
+        cx_cut = int(w * 0.16)
+        cy_cut = int(h * 0.16)
         corner_boxes = [
-            (w - cx_cut, h - cy_cut, w, h),  # bottom-right
-            (0, 0, cx_cut, cy_cut),          # top-left
+            (w - cx_cut, h - cy_cut, w, h),
+            (0, 0, cx_cut, cy_cut),
         ]
         for x0, y0, x1, y1 in corner_boxes:
             for y in range(y0, y1):
                 for x in range(x0, x1):
                     r, g, b, a = px[x, y]
-                    if a > 0 and (max(r, g, b) - min(r, g, b)) <= 26 and ((r + g + b) // 3) <= 190:
+                    if a > 0 and (max(r, g, b) - min(r, g, b)) <= 24 and ((r + g + b) // 3) <= 190:
                         px[x, y] = (0, 0, 0, 0)
 
     bbox = img.getbbox()
@@ -183,7 +183,7 @@ def feather_vertical_edges(im, top_frac=0.0, bot_frac=0.0):
     return out
 
 
-def square_resize_crisp(crop_im, target_px, pad_ratio=1.05):
+def square_resize_crisp(crop_im, target_px, pad_ratio=1.04):
     cw, ch = crop_im.size
     side = max(16, int(max(cw, ch) * pad_ratio))
     sq = Image.new("RGBA", (side, side), (0, 0, 0, 0))
@@ -208,7 +208,7 @@ def build_preview(out_dir, parts):
     draw.line([(40, 36), (220, 36)], fill=(120, 245, 255, 255), width=4)
     draw.polygon([(220, 26), (242, 36), (220, 46)], fill=(120, 245, 255, 255))
 
-    pts = [(760 - k * 66, 178 + int(math.sin(k * 0.72) * 32)) for k in range(10)]
+    pts = [(760 - k * 62, 178 + int(math.sin(k * 0.72) * 30)) for k in range(10)]
 
     def paste_rot(im, cx, cy, sz, move_ang):
         deg_cw = math.degrees(move_ang - math.pi * 0.5)
@@ -217,7 +217,7 @@ def build_preview(out_dir, parts):
 
     tx, ty = pts[-1]
     t_ang = math.atan2(pts[-2][1] - ty, pts[-2][0] - tx)
-    paste_rot(parts["tail"], tx - math.cos(t_ang) * 30, ty - math.sin(t_ang) * 30, 118, t_ang)
+    paste_rot(parts["tail"], tx - math.cos(t_ang) * 28, ty - math.sin(t_ang) * 28, 118, t_ang)
 
     for k in range(len(pts) - 1, 0, -1):
         cx, cy = pts[k]
@@ -228,7 +228,7 @@ def build_preview(out_dir, parts):
         paste_rot(parts[f"blk_{k & 3}"], cx, cy, int(98 * taper), ang)
 
     hx, hy = pts[0]
-    paste_rot(parts["head"], hx + 28, hy, 128, 0.0)
+    paste_rot(parts["head"], hx + 26, hy, 134, 0.0)
     bg.convert("RGB").save(os.path.join(out_dir, "preview_check.png"), "PNG", optimize=True)
 
 
@@ -243,38 +243,34 @@ def process_skin(skin_id):
     os.makedirs(out_dir, exist_ok=True)
     parts_out = {}
 
-    # 1. Head (512x512 tight transparent square)
     head_crop = strip_background_and_watermark(head_p)
-    parts_out["head"] = square_resize_crisp(head_crop, 512, pad_ratio=1.05)
+    parts_out["head"] = square_resize_crisp(head_crop, 512, pad_ratio=1.04)
 
-    # 2. Tail (256x256 tight transparent square; long strip trimmed to top tip + soft bottom blend)
     tail_crop = strip_background_and_watermark(tail_p)
     tw, th = tail_crop.size
     if th > int(tw * 1.65):
         keep_h = min(th, int(tw * 1.45))
         tail_crop = tail_crop.crop((0, 0, tw, keep_h))
-        tail_crop = feather_vertical_edges(tail_crop, top_frac=0.0, bot_frac=0.14)
-    parts_out["tail"] = square_resize_crisp(tail_crop, 256, pad_ratio=1.05)
+        tail_crop = feather_vertical_edges(tail_crop, top_frac=0.0, bot_frac=0.10)
+    parts_out["tail"] = square_resize_crisp(tail_crop, 256, pad_ratio=1.04)
 
-    # 3. Body Blocks (either 4 separate uploads OR auto-slice 1 vertical strip into 4 seamless square blocks)
     if all(blk_ps):
         for i in range(4):
             bc = strip_background_and_watermark(blk_ps[i])
-            parts_out[f"blk_{i}"] = square_resize_crisp(bc, 256, pad_ratio=1.04)
+            parts_out[f"blk_{i}"] = square_resize_crisp(bc, 256, pad_ratio=1.03)
     else:
         body_crop = strip_background_and_watermark(body_p)
         bw, bh = body_crop.size
         if bh > int(bw * 1.35):
-            # Auto-slice tall strip into 4 full-width square blocks
             win = bw
             span = max(0, bh - win)
             for i in range(4):
                 y0 = int(round(span * (i / 3.0)))
                 sl = body_crop.crop((0, y0, bw, min(bh, y0 + win)))
-                sl = feather_vertical_edges(sl, top_frac=0.08, bot_frac=0.08)
-                parts_out[f"blk_{i}"] = square_resize_crisp(sl, 256, pad_ratio=1.04)
+                sl = feather_vertical_edges(sl, top_frac=0.05, bot_frac=0.05)
+                parts_out[f"blk_{i}"] = square_resize_crisp(sl, 256, pad_ratio=1.03)
         else:
-            sq_body = square_resize_crisp(body_crop, 256, pad_ratio=1.05)
+            sq_body = square_resize_crisp(body_crop, 256, pad_ratio=1.04)
             for i in range(4):
                 parts_out[f"blk_{i}"] = sq_body
 
@@ -282,7 +278,7 @@ def process_skin(skin_id):
         im.save(os.path.join(out_dir, f"{name}.png"), "PNG", optimize=True)
 
     build_preview(out_dir, parts_out)
-    print(f"[OK] {skin_id} -> 6/6 clean transparent PNGs + preview_check.png saved in {out_dir}/")
+    print(f"[OK] {skin_id} -> 6/6 solid dark-safe PNGs + preview_check.png saved in {out_dir}/")
 
 
 def main():
