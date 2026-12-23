@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """
-Dark-Skin Safe Auto-Cleaner & 4-Block Body Slicer for Serpent Wild: Apex
-Protects black/charcoal snake bodies (like Mafia Don) while cleanly stripping pure black BG & star watermarks.
+Solid-Core Auto-Cleaner & 4-Block Body Slicer for Serpent Wild: Apex
+Restores 100% opaque interior core so black/dark skins (like Mafia Don) NEVER become transparent.
 """
 
 import math
@@ -49,8 +49,10 @@ def find_raw_parts(folder):
     return head, tail, blks, body_single
 
 
-def strip_background_and_watermark(src_path):
+def strip_background_and_watermark(src_path, mode="part"):
     img = Image.open(src_path).convert("RGBA")
+    orig = img.copy()
+    orig_px = orig.load()
     w, h = img.size
     px = img.load()
 
@@ -81,7 +83,16 @@ def strip_background_and_watermark(src_path):
         is_white = (not is_checker) and lo_l >= 220
         is_pure_black = (not is_checker) and (not is_white) and hi_l <= 8
 
-        # Ultra-strict pure-black BG test: removes #000000 BG ONLY, NEVER eats dark black/charcoal suits!
+        # 1. Clear Gemini grey star watermark in outer 16% corners FIRST
+        cx_cut = int(w * 0.16)
+        cy_cut = int(h * 0.16)
+        for x0, y0, x1, y1 in ((w - cx_cut, h - cy_cut, w, h), (0, 0, cx_cut, cy_cut)):
+            for y in range(y0, y1):
+                for x in range(x0, x1):
+                    r, g, b, a = px[x, y]
+                    if a > 0 and (max(r, g, b) - min(r, g, b)) <= 24 and ((r + g + b) // 3) <= 190:
+                        px[x, y] = (0, 0, 0, 0)
+
         def is_bg(r, g, b):
             mx = max(r, g, b)
             mn = min(r, g, b)
@@ -95,20 +106,19 @@ def strip_background_and_watermark(src_path):
                 return mx <= 8 and sat <= 7
             return sat <= 14 and lum <= hi_l + 6 and mx <= hi_l + 10
 
+        # 2. Flood-fill outer background
         vis = bytearray(w * h)
         q = deque()
-        edge_ring = []
-
         for x in range(w):
             for y in (0, h - 1):
-                if is_bg(*px[x, y][:3]):
+                if px[x, y][3] == 0 or is_bg(*px[x, y][:3]):
                     idx = y * w + x
                     if not vis[idx]:
                         vis[idx] = 1
                         q.append((x, y))
         for y in range(h):
             for x in (0, w - 1):
-                if is_bg(*px[x, y][:3]):
+                if px[x, y][3] == 0 or is_bg(*px[x, y][:3]):
                     idx = y * w + x
                     if not vis[idx]:
                         vis[idx] = 1
@@ -121,38 +131,80 @@ def strip_background_and_watermark(src_path):
                 if 0 <= nx < w and 0 <= ny < h:
                     nidx = ny * w + nx
                     if not vis[nidx]:
-                        if is_bg(*px[nx, ny][:3]):
+                        r, g, b, a = px[nx, ny]
+                        if a == 0 or is_bg(r, g, b):
                             vis[nidx] = 1
                             q.append((nx, ny))
-                        else:
-                            edge_ring.append((nx, ny))
 
-        # Gentle 1px fringe soften ONLY for near-black pixels (RGB <= 12) so dark suit stays 100% solid
-        for ex, ey in edge_ring:
-            r, g, b, a = px[ex, ey]
-            if a <= 0:
-                continue
-            mx = max(r, g, b)
-            sat = mx - min(r, g, b)
-            lum = (r + g + b) // 3
-            if is_pure_black and sat <= 10 and mx <= 12:
-                px[ex, ey] = (r, g, b, int(a * 0.45))
-            elif is_white and sat <= 22 and lum >= 212:
-                px[ex, ey] = (r, g, b, int(a * 0.35))
+        # 3. SOLID INTERIOR CORE RESTORATION (seals ALL black tuxedo / dark-body holes!)
+        row_l = [None] * h
+        row_r = [None] * h
+        first_y, last_y = h, -1
+        for y in range(h):
+            lx = -1
+            rx = -1
+            for x in range(w):
+                if px[x, y][3] > 20:
+                    lx = x
+                    break
+            if lx != -1:
+                for x in range(w - 1, lx - 1, -1):
+                    if px[x, y][3] > 20:
+                        rx = x
+                        break
+                row_l[y] = lx
+                row_r[y] = rx
+                if y < first_y:
+                    first_y = y
+                if y > last_y:
+                    last_y = y
 
-        # Clear grey Gemini star watermark strictly in outer 16% corners (bottom-right & top-left)
-        cx_cut = int(w * 0.16)
-        cy_cut = int(h * 0.16)
-        corner_boxes = [
-            (w - cx_cut, h - cy_cut, w, h),
-            (0, 0, cx_cut, cy_cut),
-        ]
-        for x0, y0, x1, y1 in corner_boxes:
-            for y in range(y0, y1):
-                for x in range(x0, x1):
-                    r, g, b, a = px[x, y]
-                    if a > 0 and (max(r, g, b) - min(r, g, b)) <= 24 and ((r + g + b) // 3) <= 190:
-                        px[x, y] = (0, 0, 0, 0)
+        valid_ls = sorted(v for v in row_l if v is not None)
+        valid_rs = sorted(v for v in row_r if v is not None)
+
+        if valid_ls and valid_rs and first_y <= last_y:
+            if mode == "body":
+                # Lock smooth cylinder core across the whole body strip so dark suit edges & interior stay 100% solid
+                core_l = valid_ls[int(len(valid_ls) * 0.22)]
+                core_r = valid_rs[int(len(valid_rs) * 0.78)]
+                for y in range(first_y, last_y + 1):
+                    lx = row_l[y] if row_l[y] is not None else core_l
+                    rx = row_r[y] if row_r[y] is not None else core_r
+                    fill_l = min(lx, core_l)
+                    fill_r = max(rx, core_r)
+                    for x in range(fill_l, fill_r + 1):
+                        if px[x, y][3] < 255:
+                            r, g, b, _ = orig_px[x, y]
+                            px[x, y] = (max(r, 8), max(g, 8), max(b, 10), 255)
+            else:
+                # Head & Tail: restore every pixel enclosed horizontally AND vertically inside the snake silhouette
+                col_t = [None] * w
+                col_b = [None] * w
+                for x in range(w):
+                    ty = -1
+                    by = -1
+                    for y in range(h):
+                        if px[x, y][3] > 20:
+                            ty = y
+                            break
+                    if ty != -1:
+                        for y in range(h - 1, ty - 1, -1):
+                            if px[x, y][3] > 20:
+                                by = y
+                                break
+                        col_t[x] = ty
+                        col_b[x] = by
+
+                for y in range(first_y, last_y + 1):
+                    lx, rx = row_l[y], row_r[y]
+                    if lx is None or rx is None:
+                        continue
+                    for x in range(lx, rx + 1):
+                        if px[x, y][3] < 255:
+                            ct, cb = col_t[x], col_b[x]
+                            if ct is not None and cb is not None and ct <= y <= cb:
+                                r, g, b, _ = orig_px[x, y]
+                                px[x, y] = (max(r, 8), max(g, 8), max(b, 10), 255)
 
     bbox = img.getbbox()
     if not bbox:
@@ -243,10 +295,10 @@ def process_skin(skin_id):
     os.makedirs(out_dir, exist_ok=True)
     parts_out = {}
 
-    head_crop = strip_background_and_watermark(head_p)
+    head_crop = strip_background_and_watermark(head_p, mode="part")
     parts_out["head"] = square_resize_crisp(head_crop, 512, pad_ratio=1.04)
 
-    tail_crop = strip_background_and_watermark(tail_p)
+    tail_crop = strip_background_and_watermark(tail_p, mode="part")
     tw, th = tail_crop.size
     if th > int(tw * 1.65):
         keep_h = min(th, int(tw * 1.45))
@@ -256,10 +308,10 @@ def process_skin(skin_id):
 
     if all(blk_ps):
         for i in range(4):
-            bc = strip_background_and_watermark(blk_ps[i])
+            bc = strip_background_and_watermark(blk_ps[i], mode="body")
             parts_out[f"blk_{i}"] = square_resize_crisp(bc, 256, pad_ratio=1.03)
     else:
-        body_crop = strip_background_and_watermark(body_p)
+        body_crop = strip_background_and_watermark(body_p, mode="body")
         bw, bh = body_crop.size
         if bh > int(bw * 1.35):
             win = bw
@@ -278,7 +330,7 @@ def process_skin(skin_id):
         im.save(os.path.join(out_dir, f"{name}.png"), "PNG", optimize=True)
 
     build_preview(out_dir, parts_out)
-    print(f"[OK] {skin_id} -> 6/6 solid dark-safe PNGs + preview_check.png saved in {out_dir}/")
+    print(f"[OK] {skin_id} -> 6/6 solid-core PNGs + preview_check.png saved in {out_dir}/")
 
 
 def main():
