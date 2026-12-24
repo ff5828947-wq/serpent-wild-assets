@@ -1,14 +1,13 @@
 #!/usr/bin/env python3
 """
-Universal Smart 3D Auto-Cleaner for Serpent Wild: Apex (v5)
-Automatically prepares ALL 3 snake archetypes without black bands or cut seams:
-  1. tube       — Solid continuous 3D cylinders (e.g. Mafia Don black tuxedo, scales, stripes)
-                  AND finned/spiked continuous tubes (transparent spikes/fins stay crisp!)
-  2. stem_bead  — 3D objects connected by a central stick/skewer/rope/cord
-                  (e.g. Toasted Smore marshmallows on wooden stick, dango, lanterns)
-                  -> Keeps transparent air beside the stick (ZERO black bands!)
+Universal Smart 3D Auto-Cleaner for Serpent Wild: Apex (v6)
+Automatically prepares ALL snake archetypes with ZERO black side border lines & crisp heads:
+  1. tube       — Solid continuous 3D cylinders (e.g. Mafia Don black tuxedo)
+                  AND ornate/garland/finned tubes (e.g. Royal Utsav flowers & tassels on black BG)
+                  -> Restores pure-black interior ONLY inside the true solid inner core (p82/p18),
+                     NEVER fills transparent side gaps around protruding flowers/tassels/spikes!
+  2. stem_bead  — 3D objects connected by a central stick/skewer/rope/cord (e.g. Toasted Smore)
   3. bead       — Shaped/round 3D linked beads (e.g. Donuts, Boba, Scoops, Pumpkins, Gems)
-                  -> Splits multi-bead strips at narrowest waists, preserves full transparency
 """
 
 import json
@@ -58,12 +57,12 @@ def find_raw_parts(folder):
 
 
 def _remove_isolated_corner_watermarks(img):
-    """Safely removes small isolated grey Gemini star watermarks in outer 15% corners only."""
+    """Safely removes small isolated grey Gemini star watermarks in outer 16% corners only."""
     w, h = img.size
     px = img.load()
-    cx_cut = max(8, int(w * 0.15))
-    cy_cut = max(8, int(h * 0.15))
-    max_blob = max(120, int(w * h * 0.018))
+    cx_cut = max(8, int(w * 0.16))
+    cy_cut = max(8, int(h * 0.16))
+    max_blob = max(140, int(w * h * 0.02))
 
     for x0, y0, x1, y1 in ((w - cx_cut, h - cy_cut, w, h), (0, 0, cx_cut, cy_cut)):
         seen = set()
@@ -76,7 +75,6 @@ def _remove_isolated_corner_watermarks(img):
                     continue
                 if (max(r, g, b) - min(r, g, b)) > 26 or ((r + g + b) // 3) > 205:
                     continue
-                # BFS only neutral grey pixels inside corner box
                 q = deque([(sx, sy)])
                 seen.add((sx, sy))
                 comp = []
@@ -88,15 +86,12 @@ def _remove_isolated_corner_watermarks(img):
                         touches_inner = True
                         break
                     for nx, ny in ((cx + 1, cy), (cx - 1, cy), (cx, cy + 1), (cx, cy - 1)):
-                        if not (0 <= nx < w and 0 <= ny < h):
-                            continue
-                        if (nx, ny) in seen:
+                        if not (0 <= nx < w and 0 <= ny < h) or (nx, ny) in seen:
                             continue
                         nr, ng, nb, na = px[nx, ny]
                         if na <= 20:
                             continue
                         if not (x0 <= nx < x1 and y0 <= ny < y1):
-                            # Connected to main snake art outside the corner box -> abort!
                             touches_inner = True
                             break
                         if (max(nr, ng, nb) - min(nr, ng, nb)) <= 26 and ((nr + ng + nb) // 3) <= 205:
@@ -144,6 +139,40 @@ def _defringe_light_edges(img, min_lum):
                 px[x, y] = (r, g, b, na)
 
 
+def _defringe_dark_edges(img):
+    """Softens 1-2px pure-black anti-aliasing fringe on colored art cropped from pure-black BG."""
+    w, h = img.size
+    px = img.load()
+    for _pass in range(2):
+        to_fade = []
+        for y in range(h):
+            for x in range(w):
+                r, g, b, a = px[x, y]
+                if a < 20:
+                    continue
+                mx = max(r, g, b)
+                if mx > 24:
+                    continue
+                adj_zero = False
+                for nx, ny in ((x + 1, y), (x - 1, y), (x, y + 1), (x, y - 1)):
+                    if 0 <= nx < w and 0 <= ny < h and px[nx, ny][3] < 20:
+                        adj_zero = True
+                        break
+                if adj_zero:
+                    if mx <= 12:
+                        to_fade.append((x, y, 0))
+                    else:
+                        to_fade.append((x, y, int(a * 0.35)))
+        if not to_fade:
+            break
+        for x, y, na in to_fade:
+            if na == 0:
+                px[x, y] = (0, 0, 0, 0)
+            else:
+                r, g, b, _ = px[x, y]
+                px[x, y] = (r, g, b, na)
+
+
 def strip_background_and_watermark(src_path, mode="part"):
     img = Image.open(src_path).convert("RGBA")
     orig = img.copy()
@@ -158,17 +187,14 @@ def strip_background_and_watermark(src_path, mode="part"):
         _remove_isolated_corner_watermarks(img)
     else:
         border_lums = []
-        border_total = 0
         for x in range(0, w, max(1, w // 96)):
             for y in (1, h - 2):
                 r, g, b, _ = px[x, y]
-                border_total += 1
                 if max(r, g, b) - min(r, g, b) <= 24:
                     border_lums.append((r + g + b) // 3)
         for y in range(0, h, max(1, h // 96)):
             for x in (1, w - 2):
                 r, g, b, _ = px[x, y]
-                border_total += 1
                 if max(r, g, b) - min(r, g, b) <= 24:
                     border_lums.append((r + g + b) // 3)
 
@@ -193,10 +219,9 @@ def strip_background_and_watermark(src_path, mode="part"):
             if is_checker:
                 return sat <= 22 and (lo_l - 22) <= lum <= (hi_l + 18)
             if is_pure_black:
-                return mx <= 9 and sat <= 7
+                return mx <= 13 and sat <= 9
             return sat <= 16 and (lo_l - 10) <= lum <= (hi_l + 12)
 
-        # Flood-fill ONLY outer border-connected background pixels
         vis = bytearray(w * h)
         q = deque()
         for x in range(w):
@@ -226,15 +251,14 @@ def strip_background_and_watermark(src_path, mode="part"):
                             vis[nidx] = 1
                             q.append((nx, ny))
 
-        # Remove isolated grey corner star watermark safely
         _remove_isolated_corner_watermarks(img)
 
-        # Softly defringe light grey/white halos on checkerboard/white backgrounds
         if is_checker or is_white:
             _defringe_light_edges(img, max(176, lo_l - 20))
 
-        # Smart interior core restoration ONLY for pure-black backgrounds (e.g. Mafia Don black tuxedo!)
-        # NEVER adds black bands to white, checkerboard, or transparent shaped/stick skins!
+        # Smart interior core restoration ONLY for pure-black BG skins (e.g. Mafia Don black suit!)
+        # CRITICAL v6 FIX: Uses INNER core walls (p82 left, p18 right) so protruding side ornaments
+        # (like Royal Utsav's flowers/tassels) NEVER get boxed in with black border strips!
         if is_pure_black:
             row_l = [None] * h
             row_r = [None] * h
@@ -263,22 +287,23 @@ def strip_background_and_watermark(src_path, mode="part"):
                 sw = sorted(widths)
                 p90 = sw[int(len(sw) * 0.90)]
                 solid_frac = sum(1 for vw in widths if vw >= p90 * 0.72) / max(1, h)
+                valid_ls = sorted(v for v in row_l if v is not None)
+                valid_rs = sorted(v for v in row_r if v is not None)
 
-                if mode == "body" and solid_frac >= 0.72:
-                    # Truly solid full-width dark cylinder tube (e.g. Mafia Don tuxedo)
-                    valid_ls = sorted(v for v in row_l if v is not None)
-                    valid_rs = sorted(v for v in row_r if v is not None)
-                    core_l = valid_ls[int(len(valid_ls) * 0.24)]
-                    core_r = valid_rs[int(len(valid_rs) * 0.76)]
+                # Check if the body itself is genuinely dark-colored (e.g. Mafia Don) vs bright colored (Royal Utsav)
+                inner_l = valid_ls[int(len(valid_ls) * 0.82)]
+                inner_r = valid_rs[int(len(valid_rs) * 0.18)]
+
+                if mode == "body" and solid_frac >= 0.72 and inner_r > inner_l + 16:
+                    # Restore ONLY inside the strict inner cylinder walls (inner_l..inner_r)!
+                    # Never fills empty background gaps between protruding outer flowers/tassels!
                     for y in range(first_y, last_y + 1):
-                        lx = row_l[y] if row_l[y] is not None else core_l
-                        rx = row_r[y] if row_r[y] is not None else core_r
-                        for x in range(min(lx, core_l), max(rx, core_r) + 1):
+                        for x in range(inner_l, inner_r + 1):
                             if px[x, y][3] < 255:
                                 r, g, b, _ = orig_px[x, y]
                                 px[x, y] = (max(r, 10), max(g, 10), max(b, 14), 255)
                 else:
-                    # Head, tail, or shaped dark-BG body (spikes/fins/stick): restore ONLY enclosed interior holes
+                    # Head, tail, or shaped dark-BG body: restore ONLY enclosed interior holes (not flood-filled!)
                     col_t = [None] * w
                     col_b = [None] * w
                     for x in range(w):
@@ -305,6 +330,18 @@ def strip_background_and_watermark(src_path, mode="part"):
                                 if not vis[y * w + x] and ct is not None and cb is not None and ct <= y <= cb:
                                     r, g, b, _ = orig_px[x, y]
                                     px[x, y] = (max(r, 10), max(g, 10), max(b, 14), 255)
+
+            # Remove 1-2px dark halo on bright/colored outer art (skip if overall body is very dark like Mafia Don)
+            lum_samples = []
+            step_x = max(1, w // 48)
+            step_y = max(1, h // 48)
+            for y in range(0, h, step_y):
+                for x in range(0, w, step_x):
+                    r, g, b, a = px[x, y]
+                    if a > 200:
+                        lum_samples.append((r + g + b) // 3)
+            if lum_samples and (sum(lum_samples) / len(lum_samples)) > 55:
+                _defringe_dark_edges(img)
 
     bbox = img.getbbox()
     if not bbox:
@@ -415,10 +452,8 @@ def analyze_body_style(im):
 
 
 def _find_bead_waists(im, target_count=4):
-    """Finds clean split y-positions at narrowest horizontal waists for multi-bead body strips."""
     w, h = im.size
     widths, _, _ = _measure_rows(im)
-    # Smooth widths lightly
     sm = [
         sum(widths[max(0, y - 3):min(h, y + 4)]) / max(1, min(h, y + 4) - max(0, y - 3))
         for y in range(h)
@@ -438,7 +473,6 @@ def _find_bead_waists(im, target_count=4):
 
 
 def feather_tail_join(im, top_frac=0.0, bot_frac=0.0):
-    """Smoothly feathers ONLY the wide joining edge of tail.png."""
     out = im.convert("RGBA").copy()
     w, h = out.size
     px = out.load()
@@ -460,8 +494,13 @@ def feather_tail_join(im, top_frac=0.0, bot_frac=0.0):
     return out
 
 
-def make_solid_tube_tile(crop_im, target_px=256):
-    """For TRUE solid full-width tubes (like Mafia Don): crisp full-bleed 256x256 tile."""
+def make_tube_tile(crop_im, target_px=256):
+    """
+    v6 Tube Tile Builder (ZERO black side bands!):
+    - If edges are flush solid (Mafia Don): full-bleed crisp 256x256 tile.
+    - If edges have protruding ornaments (Royal Utsav flowers/tassels, dragon fins):
+      preserves 100% transparent alpha around the protruding ornaments so ZERO black bars appear!
+    """
     im = crop_im.convert("RGBA")
     w, h = im.size
     px = im.load()
@@ -484,10 +523,10 @@ def make_solid_tube_tile(crop_im, target_px=256):
     if row_ls and row_rs:
         row_ls.sort()
         row_rs.sort()
-        cl = row_ls[int(len(row_ls) * 0.15)]
-        cr = row_rs[int(len(row_rs) * 0.85)]
-        if cr > cl + 16:
-            im = im.crop((cl, 0, min(w, cr + 1), h))
+        outer_l = row_ls[int(len(row_ls) * 0.02)]
+        outer_r = row_rs[int(len(row_rs) * 0.98)]
+        if outer_r > outer_l + 16:
+            im = im.crop((outer_l, 0, min(w, outer_r + 1), h))
 
     out = im.resize((target_px, target_px), LANCZOS)
     r_ch, g_ch, b_ch, a_ch = out.split()
@@ -496,21 +535,12 @@ def make_solid_tube_tile(crop_im, target_px=256):
     rgb = ImageEnhance.Contrast(rgb).enhance(1.04)
     rgb = rgb.filter(ImageFilter.UnsharpMask(radius=0.7, percent=105, threshold=3))
     out = Image.merge("RGBA", (*rgb.split(), a_ch))
-
-    opx = out.load()
-    for y in range(target_px):
-        for x in range(target_px):
-            r, g, b, a = opx[x, y]
-            if a < 240:
-                opx[x, y] = (max(r, 10), max(g, 10), max(b, 14), 255)
+    # NEVER force transparent edge pixels to black! Preserve natural alpha!
     return out
 
 
 def make_transparent_bead_tile(crop_im, target_px=256, pad_ratio=1.04):
-    """
-    For shaped/beaded/stick/finned skins (Toasted Smore, Donuts, Boba, Spiked Dragon):
-    ZERO forced black fill! Preserves 100% crisp transparent silhouette + color polish.
-    """
+    """Preserves 100% crisp transparent silhouette + color polish (ZERO forced black fill)."""
     im = crop_im.convert("RGBA")
     bbox = im.getbbox()
     if bbox:
@@ -540,7 +570,6 @@ def detect_tail_tip_at_bottom(tail_im):
 
 
 def _trim_stem_for_preview(im):
-    """Extracts just the plump bead body (no straight stick stubs) for accurate preview_check.png."""
     w, h = im.size
     widths, _, _ = _measure_rows(im)
     nz = sorted(vw for vw in widths if vw > 0)
@@ -576,7 +605,7 @@ def build_preview(out_dir, parts, style_info):
     draw.polygon([(220, 26), (242, 36), (220, 46)], fill=(120, 245, 255, 255))
 
     mode = style_info.get("mode", "tube")
-    draw.text((260, 28), f"MODE: {mode.upper()}", fill=(255, 232, 117, 255))
+    draw.text((260, 28), f"MODE: {mode.upper()} (v6)", fill=(255, 232, 117, 255))
 
     def paste_rot(im, cx, cy, sz_w, sz_h, move_ang):
         deg_cw = math.degrees(move_ang - math.pi * 0.5)
@@ -584,14 +613,11 @@ def build_preview(out_dir, parts, style_info):
         bg.alpha_composite(part, (int(cx - part.width / 2), int(cy - part.height / 2)))
 
     if mode == "stem_bead":
-        # Preview curved 3D wooden skewer + plump trimmed marshmallows (matches in-game v6 OpenGL!)
         pts = [(755 - k * 24, 178 + int(math.sin(k * 0.30) * 38)) for k in range(25)]
         sr, sg, sb = style_info.get("stem_rgb", [158, 102, 62])
         stem_w = max(8, int(88 * max(0.10, min(0.28, style_info.get("stem_ratio", 0.14)))))
-        # Shadow ribbon
         sh_pts = [(x + 4, y + 7) for x, y in pts]
         draw.line(sh_pts, fill=(0, 0, 0, 95), width=stem_w + 6, joint="curve")
-        # 3D wood skewer
         draw.line(pts, fill=(max(0, sr - 48), max(0, sg - 36), max(0, sb - 26), 255), width=stem_w + 3, joint="curve")
         draw.line(pts, fill=(sr, sg, sb, 255), width=stem_w, joint="curve")
         draw.line([(x, y - 2) for x, y in pts], fill=(min(255, sr + 40), min(255, sg + 32), min(255, sb + 24), 255), width=max(2, stem_w // 3), joint="curve")
@@ -603,7 +629,7 @@ def build_preview(out_dir, parts, style_info):
         bead_ims = [_trim_stem_for_preview(parts[f"blk_{i}"]) for i in range(4)]
         bw, bh = bead_ims[0].size
         aspect = max(0.55, min(1.30, bh / max(1, bw)))
-        for k in range(len(pts) - 3, 1, -3):
+        for k in range(len(pts) - 3, 2, -3):
             cx, cy = pts[k]
             fx, fy = pts[max(0, k - 1)]
             bx, by = pts[min(len(pts) - 1, k + 1)]
@@ -663,7 +689,7 @@ def process_skin(skin_id):
 
     # 1. Crisp 512x512 Transparent Head
     head_crop = strip_background_and_watermark(head_p, mode="part")
-    parts_out["head"] = make_transparent_bead_tile(head_crop, 512, pad_ratio=1.03)
+    parts_out["head"] = make_transparent_bead_tile(head_crop, 512, pad_ratio=1.02)
 
     # 2. Smart Pointed Tail (never chops tip; feathers ONLY the wide joining edge!)
     tail_crop = strip_background_and_watermark(tail_p, mode="part")
@@ -682,21 +708,19 @@ def process_skin(skin_id):
         tail_crop = feather_tail_join(tail_crop, top_frac=0.0, bot_frac=0.26)
     parts_out["tail"] = make_transparent_bead_tile(tail_crop, 256, pad_ratio=1.02)
 
-    # 3. Clean & Auto-Classify Body Blocks (tube / stem_bead / bead)
+    # 3. Clean & Auto-Classify Body Blocks (tube / stem_bead / bead — ZERO black border fill!)
     if all(blk_ps):
         raw_crops = [strip_background_and_watermark(blk_ps[i], mode="body") for i in range(4)]
         style_info = analyze_body_style(raw_crops[0])
-        is_solid_tube = (style_info["mode"] == "tube" and style_info["alpha_fill"] >= 0.90)
         for i in range(4):
-            if is_solid_tube:
-                parts_out[f"blk_{i}"] = make_solid_tube_tile(raw_crops[i], 256)
+            if style_info["mode"] == "tube":
+                parts_out[f"blk_{i}"] = make_tube_tile(raw_crops[i], 256)
             else:
                 parts_out[f"blk_{i}"] = make_transparent_bead_tile(raw_crops[i], 256, pad_ratio=1.02)
     else:
         body_crop = strip_background_and_watermark(body_p, mode="body")
         style_info = analyze_body_style(body_crop)
         bw, bh = body_crop.size
-        is_solid_tube = (style_info["mode"] == "tube" and style_info["alpha_fill"] >= 0.90)
 
         if bh >= int(bw * 1.85):
             if style_info["mode"] == "tube":
@@ -705,9 +729,8 @@ def process_skin(skin_id):
                     y0 = int(round(i * qh))
                     y1 = int(round((i + 1) * qh))
                     sl = body_crop.crop((0, y0, bw, max(y0 + 16, min(bh, y1))))
-                    parts_out[f"blk_{i}"] = make_solid_tube_tile(sl, 256) if is_solid_tube else make_transparent_bead_tile(sl, 256, pad_ratio=1.02)
+                    parts_out[f"blk_{i}"] = make_tube_tile(sl, 256)
             else:
-                # Split multi-bead strip cleanly at narrowest horizontal waists (never chops a bead!)
                 cuts = _find_bead_waists(body_crop, 4)
                 for i in range(4):
                     sl = body_crop.crop((0, cuts[i], bw, max(cuts[i] + 16, cuts[i + 1])))
@@ -717,19 +740,20 @@ def process_skin(skin_id):
                 half_h = bh // 2
                 sl_a = body_crop.crop((0, 0, bw, half_h))
                 sl_b = body_crop.crop((0, half_h, bw, bh))
+                blk_a = make_tube_tile(sl_a, 256)
+                blk_b = make_tube_tile(sl_b, 256)
             else:
                 cuts = _find_bead_waists(body_crop, 2)
                 sl_a = body_crop.crop((0, cuts[0], bw, max(cuts[0] + 16, cuts[1])))
                 sl_b = body_crop.crop((0, cuts[1], bw, max(cuts[1] + 16, cuts[2])))
-            blk_a = make_solid_tube_tile(sl_a, 256) if is_solid_tube else make_transparent_bead_tile(sl_a, 256, pad_ratio=1.02)
-            blk_b = make_solid_tube_tile(sl_b, 256) if is_solid_tube else make_transparent_bead_tile(sl_b, 256, pad_ratio=1.02)
+                blk_a = make_transparent_bead_tile(sl_a, 256, pad_ratio=1.02)
+                blk_b = make_transparent_bead_tile(sl_b, 256, pad_ratio=1.02)
             parts_out["blk_0"] = blk_a
             parts_out["blk_1"] = blk_b
             parts_out["blk_2"] = blk_a
             parts_out["blk_3"] = blk_b
         else:
-            # Single clean object (e.g. Toasted Smore marshmallow on wooden stick!)
-            sq_body = make_solid_tube_tile(body_crop, 256) if is_solid_tube else make_transparent_bead_tile(body_crop, 256, pad_ratio=1.02)
+            sq_body = make_tube_tile(body_crop, 256) if style_info["mode"] == "tube" else make_transparent_bead_tile(body_crop, 256, pad_ratio=1.02)
             for i in range(4):
                 parts_out[f"blk_{i}"] = sq_body
 
