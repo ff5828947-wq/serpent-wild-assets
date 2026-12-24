@@ -1,0 +1,13 @@
+{
+  "mode": "bead",
+  "alpha_fill": 0.576,
+  "edge_ratio_max": 0.863,
+  "edge_ratio_med": 0.972,
+  "has_stem": false,
+  "stem_ratio": 0.0,
+  "stem_rgb": [
+    158,
+    102,
+    62
+  ]
+}
