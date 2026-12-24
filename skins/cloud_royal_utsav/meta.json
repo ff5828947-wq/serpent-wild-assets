@@ -1,0 +1,13 @@
+{
+  "mode": "tube",
+  "alpha_fill": 0.972,
+  "edge_ratio_max": 0.966,
+  "edge_ratio_med": 1.0,
+  "has_stem": false,
+  "stem_ratio": 0.0,
+  "stem_rgb": [
+    158,
+    102,
+    62
+  ]
+}
